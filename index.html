@@ -1,0 +1,1419 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>認識二位小數（三）</title>
+    <!-- 載入 Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 鎖定平板實際可視視窗高度，避免瀏覽器工具列遮擋底部鍵盤與按鈕 */
+        html, body {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100dvh;
+            height: var(--app-height, 100dvh);
+            overflow: hidden;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+            overscroll-behavior: none;
+            font-family: "Inter", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+            background-color: #f8fafc;
+        }
+
+        /* 窄螢幕直向時允許內部面板捲動 */
+        .panel-scroll {
+            touch-action: pan-y;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        /* 平板底部安全區域適配 */
+        .safe-bottom-pad {
+            padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+        }
+
+        /* 標準直式分數樣式（分子在上、分數線居中、分母在下） */
+        .frac {
+            display: inline-flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            vertical-align: middle;
+            line-height: 1.05;
+            min-width: 2.2rem;
+        }
+        .frac-num {
+            padding: 0 4px 2px 4px;
+            font-weight: 900;
+        }
+        .frac-bar {
+            width: 100%;
+            height: 3px;
+            background-color: #334155;
+            border-radius: 2px;
+        }
+        .frac-den {
+            padding: 2px 4px 0 4px;
+            font-weight: 900;
+        }
+
+        /* 確保所有可互動元件至少 44x44px */
+        .touch-target {
+            min-width: 44px;
+            min-height: 44px;
+            touch-action: none;
+        }
+
+        /* 數字鍵盤按鍵質感與觸控回饋 */
+        .num-key {
+            min-height: 46px;
+            touch-action: none;
+            transition: transform 0.08s ease, background-color 0.12s ease;
+        }
+        .num-key:active {
+            transform: scale(0.95);
+        }
+
+        /* 輸入框游標閃爍動畫 */
+        @keyframes caretBlink {
+            0%, 49% { opacity: 1; }
+            50%, 100% { opacity: 0; }
+        }
+        .input-caret {
+            display: inline-block;
+            width: 3px;
+            height: 1.8rem;
+            background-color: #4f46e5;
+            margin-left: 3px;
+            vertical-align: middle;
+            border-radius: 2px;
+            animation: caretBlink 1s infinite;
+        }
+
+        /* 視覺提示光暈 */
+        @keyframes hintPulse {
+            0%, 100% { filter: drop-shadow(0 0 0 rgba(245, 158, 11, 0)); }
+            50% { filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.85)); }
+        }
+        .svg-hint-glow {
+            animation: hintPulse 1.4s infinite;
+        }
+    </style>
+</head>
+<body class="w-full h-full overflow-hidden flex flex-col text-slate-800 bg-slate-50">
+
+    <!-- ==================== 1. 受試者登入與訪客雙軌覆蓋層 ==================== -->
+    <div id="login-overlay" class="fixed inset-0 z-[100] bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-8 border-2 border-indigo-100">
+            <div class="flex flex-col items-center text-center mb-6">
+                <div class="w-16 h-16 rounded-2xl bg-teal-100 text-teal-700 flex items-center justify-center text-3xl mb-3 shadow-inner">
+                    🔢
+                </div>
+                <h1 class="text-2xl font-black text-slate-800 tracking-tight">二位小數讀數挑戰</h1>
+                <p class="text-sm font-medium text-slate-500 mt-1">觀察畫出的小數圖形，用數字鍵盤答出它是多少！</p>
+            </div>
+
+            <div class="space-y-4">
+                <div>
+                    <label for="student-id-input" class="block text-sm font-bold text-slate-700 mb-1.5">
+                        學生代碼（Student ID）
+                    </label>
+                    <input
+                        id="student-id-input"
+                        type="text"
+                        autocomplete="off"
+                        placeholder="例如：S01"
+                        class="w-full px-4 py-3.5 text-lg font-bold rounded-2xl border-2 border-slate-300 focus:border-indigo-500 focus:outline-none bg-slate-50 text-slate-800"
+                    />
+                    <p id="login-error" class="text-rose-600 text-sm font-bold mt-1.5 hidden">
+                        請先輸入學生代碼喔！
+                    </p>
+                </div>
+
+                <button
+                    id="start-session-btn"
+                    type="button"
+                    class="touch-target w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-lg font-black rounded-2xl shadow-lg transition-all"
+                >
+                    🚀 開始挑戰
+                </button>
+
+                <button
+                    id="guest-session-btn"
+                    type="button"
+                    class="touch-target w-full py-2.5 bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-600 text-sm font-bold rounded-2xl border border-slate-200 transition-all"
+                >
+                    👀 略過（訪客模式・不記錄數據）
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 2. 頂部：模式切換與輔助功能列 ==================== -->
+    <header class="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 flex items-center justify-between gap-2 shadow-sm z-40 shrink-0">
+        <!-- 左側：標題（連點 5 次開啟教師端備援面板）與受試狀態 -->
+        <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+                id="teacher-trigger"
+                type="button"
+                class="text-left focus:outline-none select-none py-0.5 pr-1 rounded-xl"
+                title="二位小數讀數挑戰"
+            >
+                <span class="text-base sm:text-xl font-black text-indigo-700 tracking-tight block leading-tight">
+                    二位小數讀數挑戰
+                </span>
+                <span id="header-student-badge" class="text-[11px] font-bold text-slate-400 block">
+                    代碼：--
+                </span>
+            </button>
+        </div>
+
+        <!-- 中央：模式切換列 -->
+        <div class="flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200 shrink-0">
+            <button
+                id="mode-basic-btn"
+                type="button"
+                onclick="switchMode('basic')"
+                class="touch-target px-2.5 sm:px-4 py-1 rounded-xl font-black text-xs sm:text-sm transition-all bg-indigo-600 text-white shadow"
+            >
+                🌱 基礎 (0.1以內)
+            </button>
+            <button
+                id="mode-advanced-btn"
+                type="button"
+                onclick="switchMode('advanced')"
+                class="touch-target px-2.5 sm:px-4 py-1 rounded-xl font-black text-xs sm:text-sm transition-all text-slate-600 hover:bg-white"
+            >
+                🚀 進階 (0.1以上)
+            </button>
+        </div>
+
+        <!-- 右側：視覺提示與換題 -->
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+                id="hint-btn"
+                type="button"
+                onclick="handleHint()"
+                class="touch-target px-3 py-1.5 bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 rounded-xl font-black text-xs sm:text-sm flex items-center gap-1 transition-all active:scale-95"
+                title="獲得視覺提示"
+            >
+                <span>✨</span><span>提示</span>
+            </button>
+            <button
+                id="next-task-btn"
+                type="button"
+                onclick="generateNewTrial()"
+                class="touch-target px-3 sm:px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-black text-xs sm:text-sm shadow flex items-center gap-1 transition-all active:scale-95"
+            >
+                <span>🎲</span><span class="hidden sm:inline">換一題</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- ==================== 3. 中間主區域：左側完整表徵圖 ／ 右側同步表徵與數字鍵盤 ==================== -->
+    <main class="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
+
+        <!-- 左側區域：完整視覺表徵區（題目呈現） -->
+        <section class="w-full md:w-[48%] lg:w-[46%] max-h-[45%] md:max-h-none bg-white border-b md:border-b-0 md:border-r border-slate-200 p-2.5 sm:p-4 flex flex-col items-center justify-between overflow-hidden min-h-0">
+
+            <!-- 頂部單位圖例（顏色編碼框架） -->
+            <div class="w-full max-w-[440px] flex items-center justify-between px-1 shrink-0">
+                <div class="flex items-center gap-2 sm:gap-3 text-xs font-black text-slate-700">
+                    <span class="inline-flex items-center gap-1 bg-purple-50 border border-purple-200 px-2 py-1 rounded-lg">
+                        <span class="w-2.5 h-4 rounded-sm bg-purple-500 inline-block"></span>
+                        <span class="text-purple-800">1條 = 0.1</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1 bg-teal-50 border border-teal-200 px-2 py-1 rounded-lg">
+                        <span class="w-3.5 h-3.5 rounded-sm bg-teal-500 inline-block"></span>
+                        <span class="text-teal-800">1格 = 0.01</span>
+                    </span>
+                </div>
+
+                <!-- 1 格對應標準直式分數 -->
+                <div class="flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-0.5 rounded-lg">
+                    <span>1格 =</span>
+                    <span class="frac text-xs">
+                        <span class="frac-num text-teal-700">1</span>
+                        <span class="frac-bar" style="height:2px;"></span>
+                        <span class="frac-den text-slate-600">100</span>
+                    </span>
+                </div>
+            </div>
+
+            <!-- 中央 SVG 完整表徵圖 -->
+            <div class="flex-1 w-full min-h-0 flex items-center justify-center my-1.5">
+                <div
+                    id="svg-frame"
+                    class="relative h-full max-h-[410px] aspect-square max-w-full bg-slate-50 border-2 border-slate-300 rounded-[28px] p-2 sm:p-3 flex items-center justify-center shadow-inner"
+                >
+                    <svg id="main-svg" viewBox="0 0 420 420" class="w-full h-full select-none"></svg>
+                </div>
+            </div>
+
+            <!-- 底部：點選計數小幫手提示 ＋ 非阻斷式快速預測（選填） -->
+            <div class="w-full max-w-[440px] flex flex-col gap-1.5 shrink-0">
+                <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+                    <span class="text-[11px] sm:text-xs font-bold text-slate-600">
+                        👆 小技巧：可直接點圖形上的色塊幫忙點數！
+                    </span>
+                    <button
+                        type="button"
+                        onclick="clearTapMarkers()"
+                        class="text-[11px] font-black text-indigo-600 hover:underline px-1.5 py-0.5 shrink-0"
+                    >
+                        清除點數記號
+                    </button>
+                </div>
+
+                <!-- 非阻斷式預測（選填，絕不阻擋學生直接按鍵盤作答） -->
+                <div id="predict-bar" class="bg-indigo-50/80 border border-indigo-200 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span id="predict-label" class="text-[11px] sm:text-xs font-black text-indigo-900">
+                        🔮 猜猜看（選填）：比 0.1 大還是小？
+                    </span>
+                    <div id="predict-btns" class="flex items-center gap-1.5 shrink-0">
+                        <!-- 動態生成 -->
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 右側區域：輸入顯示框、同步位值與直式分數、數字鍵盤 -->
+        <section class="panel-scroll safe-bottom-pad flex-1 bg-slate-50 p-2.5 sm:p-4 flex flex-col justify-between gap-2 overflow-y-auto min-h-0">
+
+            <div class="max-w-lg w-full mx-auto flex flex-col gap-2 my-auto">
+                <!-- 1. 學生答案輸入顯示區 -->
+                <div class="bg-white border-2 border-indigo-300 rounded-2xl px-4 py-2 shadow-sm flex items-center justify-between">
+                    <div>
+                        <div class="text-xs font-black text-slate-500">❓ 塗色部分合起來是多少？</div>
+                        <div class="text-[11px] font-bold text-slate-400">請用下方數字鍵盤輸入小數</div>
+                    </div>
+                    <div
+                        id="answer-display-box"
+                        class="min-w-[130px] sm:min-w-[155px] h-12 sm:h-14 px-3 rounded-xl bg-slate-900 text-white flex items-center justify-end text-2xl sm:text-3xl font-black tracking-wider shadow-inner"
+                    >
+                        <span id="typed-output" class="text-amber-300"></span><span class="input-caret"></span>
+                    </div>
+                </div>
+
+                <!-- 2. 同步表徵區（位值框架 ＋ 標準直式分數 ＋ 自我解釋算式） -->
+                <div class="bg-white border border-slate-200 rounded-2xl p-2.5 shadow-sm flex flex-col gap-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-black text-slate-500 flex items-center gap-1">
+                            <span>📊</span> 你輸入的數字代表（同步位值對照）：
+                        </span>
+                        <span id="input-status-tag" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+                            尚未輸入
+                        </span>
+                    </div>
+
+                    <!-- 位值表（個位藍、十分位紫、百分位青綠） + 標準直式分數 -->
+                    <div class="grid grid-cols-4 gap-1.5 text-center items-stretch">
+                        <div class="bg-sky-50 border border-sky-200 rounded-xl p-1 flex flex-col justify-center">
+                            <div class="text-[10px] sm:text-[11px] font-black text-sky-700">個位 (1)</div>
+                            <div id="pv-ones" class="text-lg sm:text-xl font-black text-sky-700 leading-tight">-</div>
+                        </div>
+                        <div class="bg-purple-50 border border-purple-200 rounded-xl p-1 flex flex-col justify-center">
+                            <div class="text-[10px] sm:text-[11px] font-black text-purple-700">十分位 (0.1)</div>
+                            <div id="pv-tenths" class="text-lg sm:text-xl font-black text-purple-700 leading-tight">-</div>
+                        </div>
+                        <div class="bg-teal-50 border border-teal-200 rounded-xl p-1 flex flex-col justify-center">
+                            <div class="text-[10px] sm:text-[11px] font-black text-teal-700">百分位 (0.01)</div>
+                            <div id="pv-hundredths" class="text-lg sm:text-xl font-black text-teal-700 leading-tight">-</div>
+                        </div>
+                        <!-- 標準直式分數同步 -->
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-1 flex items-center justify-center">
+                            <div class="frac text-sm sm:text-base">
+                                <span id="pv-frac-num" class="frac-num text-teal-700">0</span>
+                                <span class="frac-bar"></span>
+                                <span class="frac-den text-slate-500">100</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 自我解釋構成算式 -->
+                    <div class="bg-slate-50 border border-slate-200 rounded-xl px-2 py-1 flex items-center justify-center gap-2 text-xs font-black text-slate-700">
+                        <span class="inline-flex items-center gap-1 bg-purple-100 text-purple-800 px-2 py-0.5 rounded-lg">
+                            <span class="inline-block w-2 h-3.5 bg-purple-500 rounded-sm"></span>
+                            <span>0.1 × <span id="se-tenths">0</span></span>
+                        </span>
+                        <span class="text-slate-400">＋</span>
+                        <span class="inline-flex items-center gap-1 bg-teal-100 text-teal-800 px-2 py-0.5 rounded-lg">
+                            <span class="inline-block w-2.5 h-2.5 bg-teal-500 rounded-sm"></span>
+                            <span>0.01 × <span id="se-hundredths">0</span></span>
+                        </span>
+                    </div>
+                </div>
+
+                <!-- 3. 帶有小數點的數字鍵盤 -->
+                <div class="bg-white border border-slate-200 rounded-2xl p-2 sm:p-2.5 shadow-sm">
+                    <div class="grid grid-cols-3 gap-1.5 sm:gap-2">
+                        <button type="button" onclick="pressKey('7')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">7</button>
+                        <button type="button" onclick="pressKey('8')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">8</button>
+                        <button type="button" onclick="pressKey('9')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">9</button>
+
+                        <button type="button" onclick="pressKey('4')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">4</button>
+                        <button type="button" onclick="pressKey('5')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">5</button>
+                        <button type="button" onclick="pressKey('6')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">6</button>
+
+                        <button type="button" onclick="pressKey('1')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">1</button>
+                        <button type="button" onclick="pressKey('2')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">2</button>
+                        <button type="button" onclick="pressKey('3')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">3</button>
+
+                        <!-- 小數點鍵（高對比強調） -->
+                        <button type="button" onclick="pressKey('.')" class="num-key touch-target bg-amber-100 hover:bg-amber-200 text-amber-900 font-black text-2xl sm:text-3xl rounded-xl border-2 border-amber-400 shadow-sm">.</button>
+                        <button type="button" onclick="pressKey('0')" class="num-key touch-target bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-xl sm:text-2xl rounded-xl border border-slate-300 shadow-sm">0</button>
+                        <button type="button" onclick="pressBackspace()" class="num-key touch-target bg-rose-50 hover:bg-rose-100 text-rose-700 font-black text-lg sm:text-xl rounded-xl border border-rose-200 shadow-sm" title="退格刪除">⌫</button>
+                    </div>
+                </div>
+
+                <!-- 4. 回饋訊息與清除／檢查按鈕 -->
+                <div id="feedback-box" class="min-h-[40px] rounded-2xl px-3 py-1.5 bg-indigo-50 border border-indigo-200 flex items-center justify-center text-center text-xs sm:text-sm font-bold text-indigo-800">
+                    🌟 看看左邊的圖形有幾條 0.1 和幾格 0.01，用鍵盤輸入答案吧！
+                </div>
+
+                <div class="grid grid-cols-3 gap-2">
+                    <button
+                        type="button"
+                        onclick="handleClearInput()"
+                        class="touch-target py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-2xl font-black text-sm shadow-sm active:scale-95 transition-all flex items-center justify-center gap-1"
+                    >
+                        <span>🔄</span><span>清除</span>
+                    </button>
+                    <button
+                        id="verify-btn"
+                        type="button"
+                        onclick="handleVerify()"
+                        class="touch-target col-span-2 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-base shadow-md active:scale-[0.98] transition-all flex items-center justify-center gap-2"
+                    >
+                        <span>✅</span><span>檢查我的答案</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- ==================== 4. 答對高對比回顧與師生討論彈窗 ==================== -->
+    <div id="success-modal" class="hidden fixed inset-0 z-[110] bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 border-4 border-emerald-400 text-center">
+            <div class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-4xl mx-auto mb-3 shadow-inner">
+                🌈
+            </div>
+            <h2 class="text-2xl font-black text-emerald-700">答對了！觀察得真仔細！</h2>
+            <p id="success-praise-text" class="text-sm font-bold text-slate-600 mt-1.5 leading-relaxed">
+                你清楚分辨出十分位與百分位的量！
+            </p>
+
+            <!-- 完整數量心像回顧卡片 -->
+            <div class="my-4 bg-slate-50 border-2 border-slate-200 rounded-2xl p-4 flex flex-col items-center gap-3">
+                <div class="flex items-center justify-center gap-3 text-sm font-black">
+                    <span class="bg-purple-100 text-purple-800 px-3 py-1 rounded-xl border border-purple-200">
+                        <span id="sm-tenths-count">0</span> 條 0.1
+                    </span>
+                    <span class="text-slate-400">＋</span>
+                    <span class="bg-teal-100 text-teal-800 px-3 py-1 rounded-xl border border-teal-200">
+                        <span id="sm-hundredths-count">0</span> 格 0.01
+                    </span>
+                </div>
+
+                <div class="flex items-center justify-center gap-3 text-2xl sm:text-3xl font-black">
+                    <span class="frac text-xl">
+                        <span id="sm-frac-num" class="frac-num text-teal-700">0</span>
+                        <span class="frac-bar"></span>
+                        <span class="frac-den text-slate-500">100</span>
+                    </span>
+                    <span class="text-slate-400">=</span>
+                    <span id="sm-decimal-colored" class="tracking-wide">
+                        <span class="text-sky-700">0</span>.<span class="text-purple-700">0</span><span class="text-teal-700">0</span>
+                    </span>
+                </div>
+            </div>
+
+            <!-- 雙按鈕：回到操作（師生檢討討論）與 下一題 -->
+            <div class="grid grid-cols-2 gap-3 mt-2">
+                <button
+                    type="button"
+                    onclick="closeSuccessModalForDiscussion()"
+                    class="touch-target py-3 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-2xl font-black text-sm border border-slate-300 transition-all active:scale-95"
+                >
+                    🔍 回到畫面討論
+                </button>
+                <button
+                    type="button"
+                    onclick="nextTrialFromModal()"
+                    class="touch-target py-3 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black text-sm shadow-md transition-all active:scale-95"
+                >
+                    🚀 下一題
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 5. 教師端隱藏備援面板 Modal ==================== -->
+    <div id="teacher-modal" class="hidden fixed inset-0 z-[120] bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 border border-slate-200">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-xl font-black text-slate-800 flex items-center gap-2">
+                    <span>🛠️</span> 教師端研究數據備援面板
+                </h2>
+                <button
+                    type="button"
+                    onclick="closeTeacherModal()"
+                    class="touch-target px-3 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold text-slate-600"
+                >
+                    ✕
+                </button>
+            </div>
+
+            <!-- 狀態資訊 -->
+            <div class="grid grid-cols-3 gap-2 mb-4 text-center">
+                <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200">
+                    <div class="text-xs font-bold text-slate-500">目前受試狀態</div>
+                    <div id="tm-student-id" class="text-base font-black text-indigo-700 mt-0.5">--</div>
+                </div>
+                <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200">
+                    <div class="text-xs font-bold text-slate-500">本機已存筆數</div>
+                    <div id="tm-total-count" class="text-lg font-black text-slate-800 mt-0.5">0</div>
+                </div>
+                <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200">
+                    <div class="text-xs font-bold text-slate-500">待同步筆數</div>
+                    <div id="tm-unsynced-count" class="text-lg font-black text-amber-600 mt-0.5">0</div>
+                </div>
+            </div>
+
+            <div id="tm-status-msg" class="text-xs font-bold text-slate-600 bg-slate-100 rounded-xl px-3 py-2 mb-4">
+                提示：正式模式下所有作答紀錄皆會即時保存於本機瀏覽器。
+            </div>
+
+            <!-- 操作按鈕群組 -->
+            <div class="space-y-2.5">
+                <button
+                    type="button"
+                    onclick="syncPendingRecords(true)"
+                    class="touch-target w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-bold text-sm shadow transition-all"
+                >
+                    ☁️ 手動補傳至 Google 試算表
+                </button>
+
+                <button
+                    type="button"
+                    onclick="exportRecordsToCSV()"
+                    class="touch-target w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-bold text-sm shadow transition-all"
+                >
+                    📥 一鍵匯出 CSV（Excel 友善 UTF-8 BOM）
+                </button>
+
+                <button
+                    type="button"
+                    onclick="switchStudentId()"
+                    class="touch-target w-full py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl font-bold text-sm transition-all"
+                >
+                    👤 切換學生代碼／訪客模式
+                </button>
+
+                <!-- 清除本機紀錄（二次確認機制） -->
+                <div class="pt-2 border-t border-slate-200">
+                    <button
+                        id="tm-clear-btn"
+                        type="button"
+                        onclick="requestClearLocalRecords()"
+                        class="touch-target w-full py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-2xl font-bold text-sm transition-all"
+                    >
+                        🗑️ 清除本機所有紀錄
+                    </button>
+                    <div id="tm-clear-confirm-box" class="hidden mt-2 p-3 bg-rose-50 border border-rose-300 rounded-2xl">
+                        <p class="text-xs font-bold text-rose-800 mb-2">
+                            確定要永久清除本機暫存的所有研究紀錄嗎？建議先匯出 CSV 備份。
+                        </p>
+                        <div class="flex gap-2">
+                            <button
+                                type="button"
+                                onclick="cancelClearLocalRecords()"
+                                class="touch-target flex-1 py-2 bg-white border border-slate-300 text-slate-700 rounded-xl font-bold text-xs"
+                            >
+                                取消
+                            </button>
+                            <button
+                                type="button"
+                                onclick="confirmClearLocalRecords()"
+                                class="touch-target flex-1 py-2 bg-rose-600 text-white rounded-xl font-bold text-xs"
+                            >
+                                確定清除
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /* =====================================================================
+         * 後台串接設定區（GitHub Pages ＋ Google Apps Script ＋ Google 試算表）
+         * 教師部署 GAS 網頁應用程式後，請將網址貼在下方雙引號內。
+         * 若留空 ""，系統會自動僅儲存於本機 localStorage，不會跳出錯誤。
+         * ===================================================================== */
+        const GAS_WEB_APP_URL = "";
+
+        // 本機儲存鍵值（與前一份教材獨立區隔，方便分開統計讀圖與作圖任務）
+        const STORAGE_KEY = "decimal_hundredths_read_logs_v1";
+
+        /* =====================================================================
+         * 教學狀態與資料模型
+         * ===================================================================== */
+        let session = {
+            studentId: "",
+            isGuest: false,
+            mode: "basic", // 'basic' (0.01~0.09) | 'advanced' (0.11~0.49)
+            trialSeq: 0
+        };
+
+        let state = {
+            targetHundredths: 4,     // 題目呈現的完整數量（以百分之一為單位，例如 24 代表 0.24）
+            typedString: "",         // 學生目前在數字鍵盤輸入的字串
+            predictionChoice: "",    // 學生選填的預測答案
+            hintLevel: 0,            // 0 = 未開啟提示, 1 = 視覺光暈凸顯結構, 2 = 數量提示
+            tapMarkers: new Set(),   // 學生點擊圖形輔助點數的記號集合（儲存 key: "T-0" 或 "H-2-3"）
+            isSolved: false
+        };
+
+        // 毫秒級認知負荷研究紀錄狀態
+        let telemetry = {
+            trialId: "",
+            trialStartPerf: 0,
+            firstActionPerf: null,
+            lastActionPerf: null,
+            maxPauseMs: 0,
+            dragCount: 0,
+            dragDurations: [],
+            undoCount: 0,
+            resetCount: 0,
+            events: []
+        };
+
+        // 教師端連點計數器
+        let teacherClickCount = 0;
+        let teacherClickTimer = null;
+
+        /* =====================================================================
+         * 初始化與視窗高度自適應
+         * ===================================================================== */
+        function initApp() {
+            syncViewportHeight();
+            window.addEventListener("resize", syncViewportHeight);
+            window.addEventListener("orientationchange", () => setTimeout(syncViewportHeight, 150));
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener("resize", syncViewportHeight);
+            }
+            window.addEventListener("online", () => syncPendingRecords(false));
+
+            setupLoginEvents();
+            setupKeyboardSupport();
+            setupTeacherTrigger();
+        }
+
+        function syncViewportHeight() {
+            const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+            document.documentElement.style.setProperty("--app-height", `${vh}px`);
+        }
+
+        function setupLoginEvents() {
+            const input = document.getElementById("student-id-input");
+            const startBtn = document.getElementById("start-session-btn");
+            const guestBtn = document.getElementById("guest-session-btn");
+            const errEl = document.getElementById("login-error");
+
+            const handleStart = () => {
+                const rawId = input.value.trim();
+                if (!rawId) {
+                    errEl.classList.remove("hidden");
+                    input.focus();
+                    return;
+                }
+                errEl.classList.add("hidden");
+                session.studentId = rawId;
+                session.isGuest = false;
+                document.getElementById("header-student-badge").textContent = `代碼：${session.studentId}`;
+                document.getElementById("login-overlay").classList.add("hidden");
+                syncViewportHeight();
+                generateNewTrial();
+                syncPendingRecords(false);
+            };
+
+            const handleGuestStart = () => {
+                errEl.classList.add("hidden");
+                session.studentId = "GUEST";
+                session.isGuest = true;
+                document.getElementById("header-student-badge").textContent = "訪客模式（不記錄）";
+                document.getElementById("login-overlay").classList.add("hidden");
+                syncViewportHeight();
+                generateNewTrial();
+            };
+
+            startBtn.addEventListener("click", handleStart);
+            guestBtn.addEventListener("click", handleGuestStart);
+            input.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") handleStart();
+            });
+        }
+
+        /* =====================================================================
+         * 遙測事件紀錄工具（毫秒級高精度單調時鐘 performance.now()）
+         * ===================================================================== */
+        function recordEvent(type, elName, detail = "", customPerf = null) {
+            const now = customPerf !== null ? customPerf : performance.now();
+            const relMs = Math.max(0, Math.round(now - telemetry.trialStartPerf));
+
+            if (type !== "trial_start") {
+                if (telemetry.firstActionPerf === null) {
+                    telemetry.firstActionPerf = now;
+                }
+                if (telemetry.lastActionPerf !== null) {
+                    const pause = Math.round(now - telemetry.lastActionPerf);
+                    if (pause > telemetry.maxPauseMs) {
+                        telemetry.maxPauseMs = pause;
+                    }
+                }
+                telemetry.lastActionPerf = now;
+            }
+
+            telemetry.events.push({
+                t: relMs,
+                type: type,
+                el: elName,
+                detail: String(detail)
+            });
+        }
+
+        function resetTelemetry(trialId) {
+            const now = performance.now();
+            telemetry = {
+                trialId: trialId,
+                trialStartPerf: now,
+                firstActionPerf: null,
+                lastActionPerf: now,
+                maxPauseMs: 0,
+                dragCount: 0,
+                dragDurations: [],
+                undoCount: 0,
+                resetCount: 0,
+                events: []
+            };
+            recordEvent("trial_start", "trial", trialId, now);
+        }
+
+        /* =====================================================================
+         * 題目生成與模式切換
+         * ===================================================================== */
+        function switchMode(newMode) {
+            if (session.mode === newMode) return;
+            session.mode = newMode;
+
+            const basicBtn = document.getElementById("mode-basic-btn");
+            const advBtn = document.getElementById("mode-advanced-btn");
+            if (newMode === "basic") {
+                basicBtn.className = "touch-target px-2.5 sm:px-4 py-1 rounded-xl font-black text-xs sm:text-sm transition-all bg-indigo-600 text-white shadow";
+                advBtn.className = "touch-target px-2.5 sm:px-4 py-1 rounded-xl font-black text-xs sm:text-sm transition-all text-slate-600 hover:bg-white";
+            } else {
+                advBtn.className = "touch-target px-2.5 sm:px-4 py-1 rounded-xl font-black text-xs sm:text-sm transition-all bg-indigo-600 text-white shadow";
+                basicBtn.className = "touch-target px-2.5 sm:px-4 py-1 rounded-xl font-black text-xs sm:text-sm transition-all text-slate-600 hover:bg-white";
+            }
+            generateNewTrial();
+        }
+
+        function generateNewTrial() {
+            session.trialSeq += 1;
+            let nextVal = 4;
+
+            if (session.mode === "basic") {
+                // 基礎模式：0.01 ~ 0.09
+                do {
+                    nextVal = Math.floor(Math.random() * 9) + 1;
+                } while (nextVal === state.targetHundredths);
+            } else {
+                // 進階模式：0.11 ~ 0.49（同時包含十分位紫色長條與百分位青綠色小格，避免視覺擁擠誤數）
+                do {
+                    const tenths = Math.floor(Math.random() * 4) + 1; // 1~4 條 0.1
+                    const hundredths = Math.floor(Math.random() * 9) + 1; // 1~9 格 0.01
+                    nextVal = tenths * 10 + hundredths;
+                } while (nextVal === state.targetHundredths);
+            }
+
+            state.targetHundredths = nextVal;
+            state.typedString = "";
+            state.predictionChoice = "";
+            state.hintLevel = 0;
+            state.tapMarkers.clear();
+            state.isSolved = false;
+
+            const prefix = session.mode === "basic" ? "RB" : "RA";
+            const trialId = `${prefix}${String(session.trialSeq).padStart(2, "0")}_${formatDecimal(state.targetHundredths)}`;
+            resetTelemetry(trialId);
+
+            setupPredictionBar();
+            updateUI();
+            setFeedback("🌟 觀察左邊的圖形有幾條 0.1 和幾格 0.01，用鍵盤輸入答案吧！", "indigo");
+        }
+
+        function formatDecimal(hundredths) {
+            const clamped = Math.max(0, Math.min(100, hundredths));
+            const ones = Math.floor(clamped / 100);
+            const rem = clamped % 100;
+            const tenths = Math.floor(rem / 10);
+            const hun = rem % 10;
+            return `${ones}.${tenths}${hun}`;
+        }
+
+        /* =====================================================================
+         * 非阻斷式快速預測（選填）
+         * ===================================================================== */
+        function setupPredictionBar() {
+            const labelEl = document.getElementById("predict-label");
+            const btnsEl = document.getElementById("predict-btns");
+            btnsEl.innerHTML = "";
+
+            const options = session.mode === "basic"
+                ? ["比 0.1 小", "比 0.1 大"]
+                : ["比 0.3 小", "比 0.3 大"];
+
+            labelEl.textContent = session.mode === "basic"
+                ? "🔮 猜猜看（選填）：比 0.1 大還是小？"
+                : "🔮 猜猜看（選填）：比 0.3 大還是小？";
+
+            options.forEach((optText) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.textContent = optText;
+                btn.className = "px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-800 font-black text-[11px] sm:text-xs transition-all active:scale-95";
+                btn.onclick = () => {
+                    state.predictionChoice = optText;
+                    recordEvent("predict", "predict_btn", optText);
+                    Array.from(btnsEl.children).forEach((child) => {
+                        child.className = child.textContent === optText
+                            ? "px-2.5 py-1 rounded-lg bg-indigo-600 text-white border border-indigo-700 font-black text-[11px] sm:text-xs shadow-sm"
+                            : "px-2.5 py-1 rounded-lg bg-white text-slate-500 border border-slate-200 font-bold text-[11px] sm:text-xs";
+                    });
+                };
+                btnsEl.appendChild(btn);
+            });
+        }
+
+        /* =====================================================================
+         * 數字鍵盤輸入與同步解析邏輯
+         * ===================================================================== */
+        function pressKey(ch) {
+            let cur = state.typedString;
+
+            if (ch === ".") {
+                if (cur.includes(".")) return; // 已經有小數點則忽略
+                cur = cur === "" ? "0." : cur + ".";
+            } else {
+                // 數字 0~9
+                if (cur.length >= 5) return;
+                if (cur === "0" && ch === "0") return; // 避免輸入 00
+                if (cur === "0" && ch !== "0") {
+                    // 若目前只有單獨的 0，直接輸入非零數字時自動補上小數點（常見學生直覺防呆）
+                    cur = "0." + ch;
+                } else {
+                    cur += ch;
+                }
+            }
+
+            state.typedString = cur;
+            recordEvent("tap", `key_${ch === "." ? "dot" : ch}`, `typed=${state.typedString}`);
+            updateUI();
+        }
+
+        function pressBackspace() {
+            if (state.typedString.length === 0) return;
+            state.typedString = state.typedString.slice(0, -1);
+            telemetry.undoCount += 1;
+            recordEvent("undo", "key_backspace", `typed=${state.typedString}`);
+            updateUI();
+        }
+
+        function handleClearInput() {
+            if (state.typedString.length === 0) return;
+            state.typedString = "";
+            telemetry.resetCount += 1;
+            recordEvent("reset", "clear_input_btn", "cleared");
+            updateUI();
+            setFeedback("🔄 已清除輸入，請重新用數字鍵盤輸入答案。", "slate");
+        }
+
+        function setupKeyboardSupport() {
+            window.addEventListener("keydown", (e) => {
+                // 若登入框或彈窗開啟時不攔截
+                if (!document.getElementById("login-overlay").classList.contains("hidden")) return;
+                if (!document.getElementById("teacher-modal").classList.contains("hidden")) return;
+                if (!document.getElementById("success-modal").classList.contains("hidden")) return;
+
+                if (e.key >= "0" && e.key <= "9") {
+                    e.preventDefault();
+                    pressKey(e.key);
+                } else if (e.key === ".") {
+                    e.preventDefault();
+                    pressKey(".");
+                } else if (e.key === "Backspace") {
+                    e.preventDefault();
+                    pressBackspace();
+                } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleVerify();
+                }
+            });
+        }
+
+        /* =====================================================================
+         * 視覺提示（✨ 提示）與圖形點選計數輔助
+         * ===================================================================== */
+        function handleHint() {
+            state.hintLevel = Math.min(2, state.hintLevel + 1);
+            recordEvent("tap", "hint_btn", `level=${state.hintLevel}`);
+            updateUI();
+
+            const tenths = Math.floor(state.targetHundredths / 10);
+            const hundredths = state.targetHundredths % 10;
+
+            if (state.hintLevel === 1) {
+                setFeedback(
+                    tenths > 0
+                        ? "✨ 提示 1：先數數看有幾條紫色的 0.1，再數數看有幾格青綠色的 0.01！"
+                        : "✨ 提示 1：沒有整條紫色的 0.1，數數看有幾格青綠色的 0.01（小數點後第二位）！",
+                    "amber"
+                );
+            } else {
+                setFeedback(
+                    `✨ 提示 2：圖上有 ${tenths} 個 0.1 和 ${hundredths} 個 0.01，合起來是多少呢？`,
+                    "amber"
+                );
+            }
+        }
+
+        function toggleTapMarker(key) {
+            if (state.tapMarkers.has(key)) {
+                state.tapMarkers.delete(key);
+            } else {
+                state.tapMarkers.add(key);
+            }
+            recordEvent("tap", "svg_count_marker", `${key};count=${state.tapMarkers.size}`);
+            renderSvgRepresentation();
+        }
+
+        function clearTapMarkers() {
+            state.tapMarkers.clear();
+            recordEvent("tap", "clear_markers_btn", "cleared");
+            renderSvgRepresentation();
+        }
+
+        /* =====================================================================
+         * 畫面渲染與同步位值更新
+         * ===================================================================== */
+        function updateUI() {
+            renderSvgRepresentation();
+            updateTypedAndSyncRepresentations();
+        }
+
+        function renderSvgRepresentation() {
+            const svgEl = document.getElementById("main-svg");
+            svgEl.innerHTML = "";
+            const NS = "http://www.w3.org/2000/svg";
+            const pad = 20;
+            const size = 380; // 420 - 20*2
+            const colW = size / 10;
+            const rowH = size / 10;
+
+            const filledTenths = Math.floor(state.targetHundredths / 10);
+            const filledHundredths = state.targetHundredths % 10;
+            const splitColIdx = filledTenths; // 第 filledTenths 條為細分成 10 格的百分位欄位
+
+            for (let cIdx = 0; cIdx < 10; cIdx++) {
+                const x = pad + cIdx * colW;
+
+                if (cIdx < filledTenths) {
+                    // 完整的紫色 0.1 條
+                    const strip = document.createElementNS(NS, "rect");
+                    strip.setAttribute("x", x);
+                    strip.setAttribute("y", pad);
+                    strip.setAttribute("width", colW);
+                    strip.setAttribute("height", size);
+                    strip.setAttribute("fill", "#a855f7");
+                    strip.setAttribute("stroke", "#94a3b8"); // 規範：等分提示線統一使用灰色實線 (#94a3b8)
+                    strip.setAttribute("stroke-width", "2");
+                    if (state.hintLevel >= 1) strip.setAttribute("class", "svg-hint-glow");
+                    strip.style.cursor = "pointer";
+
+                    const markerKey = `T-${cIdx}`;
+                    strip.addEventListener("pointerdown", (e) => {
+                        e.stopPropagation();
+                        toggleTapMarker(markerKey);
+                    });
+                    svgEl.appendChild(strip);
+
+                    // 若學生點選過此條做計數記號，顯示圓點標記
+                    if (state.tapMarkers.has(markerKey)) {
+                        const dot = document.createElementNS(NS, "circle");
+                        dot.setAttribute("cx", x + colW / 2);
+                        dot.setAttribute("cy", pad + size / 2);
+                        dot.setAttribute("r", "10");
+                        dot.setAttribute("fill", "#fef08a");
+                        dot.setAttribute("stroke", "#854d0e");
+                        dot.setAttribute("stroke-width", "2.5");
+                        dot.style.pointerEvents = "none";
+                        svgEl.appendChild(dot);
+                    }
+                } else if (cIdx === splitColIdx) {
+                    // 平分成 10 個 0.01 小格的欄位
+                    for (let rIdx = 0; rIdx < 10; rIdx++) {
+                        const y = pad + rIdx * rowH;
+                        const isFilled = rIdx < filledHundredths;
+                        const cell = document.createElementNS(NS, "rect");
+                        cell.setAttribute("x", x);
+                        cell.setAttribute("y", y);
+                        cell.setAttribute("width", colW);
+                        cell.setAttribute("height", rowH);
+                        cell.setAttribute("fill", isFilled ? "#14b8a6" : "#ffffff");
+                        cell.setAttribute("stroke", "#94a3b8"); // 規範：等分提示線統一使用灰色實線 (#94a3b8)
+                        cell.setAttribute("stroke-width", "1.8");
+                        if (isFilled && state.hintLevel >= 1) {
+                            cell.setAttribute("class", "svg-hint-glow");
+                        }
+
+                        if (isFilled) {
+                            cell.style.cursor = "pointer";
+                            const markerKey = `H-${cIdx}-${rIdx}`;
+                            cell.addEventListener("pointerdown", (e) => {
+                                e.stopPropagation();
+                                toggleTapMarker(markerKey);
+                            });
+                        }
+                        svgEl.appendChild(cell);
+
+                        if (isFilled && state.tapMarkers.has(`H-${cIdx}-${rIdx}`)) {
+                            const dot = document.createElementNS(NS, "circle");
+                            dot.setAttribute("cx", x + colW / 2);
+                            dot.setAttribute("cy", y + rowH / 2);
+                            dot.setAttribute("r", "7");
+                            dot.setAttribute("fill", "#fef08a");
+                            dot.setAttribute("stroke", "#854d0e");
+                            dot.setAttribute("stroke-width", "2");
+                            dot.style.pointerEvents = "none";
+                            svgEl.appendChild(dot);
+                        }
+                    }
+                } else {
+                    // 其餘空白的 0.1 條
+                    const emptyStrip = document.createElementNS(NS, "rect");
+                    emptyStrip.setAttribute("x", x);
+                    emptyStrip.setAttribute("y", pad);
+                    emptyStrip.setAttribute("width", colW);
+                    emptyStrip.setAttribute("height", size);
+                    emptyStrip.setAttribute("fill", "#ffffff");
+                    emptyStrip.setAttribute("stroke", "#94a3b8"); // 規範：等分提示線統一使用灰色實線 (#94a3b8)
+                    emptyStrip.setAttribute("stroke-width", "2");
+                    svgEl.appendChild(emptyStrip);
+                }
+            }
+
+            // 外框粗邊界
+            const outer = document.createElementNS(NS, "rect");
+            outer.setAttribute("x", pad);
+            outer.setAttribute("y", pad);
+            outer.setAttribute("width", size);
+            outer.setAttribute("height", size);
+            outer.setAttribute("rx", "10");
+            outer.setAttribute("fill", "none");
+            outer.setAttribute("stroke", "#475569");
+            outer.setAttribute("stroke-width", "3.5");
+            outer.style.pointerEvents = "none";
+            svgEl.appendChild(outer);
+        }
+
+        function parseTypedDecimal(str) {
+            if (!str || str === ".") return null;
+            const num = Number(str);
+            if (Number.isNaN(num)) return null;
+
+            const parts = str.split(".");
+            const intPart = parts[0] === "" ? 0 : parseInt(parts[0], 10);
+            const decPart = parts[1] || "";
+
+            const ones = Number.isNaN(intPart) ? 0 : intPart;
+            const tenths = decPart.length >= 1 ? parseInt(decPart[0], 10) : 0;
+            const hundredths = decPart.length >= 2 ? parseInt(decPart[1], 10) : 0;
+            const totalHundredths = Math.round(num * 100);
+
+            return {
+                num,
+                ones,
+                tenths,
+                hundredths,
+                totalHundredths,
+                hasDecimalPoint: str.includes("."),
+                decLength: decPart.length
+            };
+        }
+
+        function updateTypedAndSyncRepresentations() {
+            const outputEl = document.getElementById("typed-output");
+            const statusTag = document.getElementById("input-status-tag");
+            const pvOnes = document.getElementById("pv-ones");
+            const pvTenths = document.getElementById("pv-tenths");
+            const pvHundredths = document.getElementById("pv-hundredths");
+            const pvFracNum = document.getElementById("pv-frac-num");
+            const seTenths = document.getElementById("se-tenths");
+            const seHundredths = document.getElementById("se-hundredths");
+
+            outputEl.textContent = state.typedString;
+
+            const parsed = parseTypedDecimal(state.typedString);
+            if (!parsed) {
+                statusTag.textContent = "等待輸入";
+                statusTag.className = "text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500";
+                pvOnes.textContent = "-";
+                pvTenths.textContent = "-";
+                pvHundredths.textContent = "-";
+                pvFracNum.textContent = "0";
+                seTenths.textContent = "0";
+                seHundredths.textContent = "0";
+                return;
+            }
+
+            statusTag.textContent = `已輸入 ${state.typedString}`;
+            statusTag.className = "text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700";
+
+            pvOnes.textContent = parsed.ones;
+            pvTenths.textContent = parsed.hasDecimalPoint && parsed.decLength >= 1 ? parsed.tenths : "0";
+            pvHundredths.textContent = parsed.hasDecimalPoint && parsed.decLength >= 2 ? parsed.hundredths : "0";
+
+            pvFracNum.textContent = parsed.totalHundredths;
+            seTenths.textContent = parsed.tenths;
+            seHundredths.textContent = parsed.hundredths;
+        }
+
+        function setFeedback(text, tone = "indigo") {
+            const box = document.getElementById("feedback-box");
+            const tones = {
+                indigo: "bg-indigo-50 border-indigo-200 text-indigo-800",
+                emerald: "bg-emerald-50 border-emerald-300 text-emerald-800",
+                amber: "bg-amber-50 border-amber-300 text-amber-800",
+                rose: "bg-rose-50 border-rose-200 text-rose-800",
+                slate: "bg-slate-100 border-slate-200 text-slate-700"
+            };
+            box.className = `min-h-[40px] rounded-2xl px-3 py-1.5 border flex items-center justify-center text-center text-xs sm:text-sm font-bold transition-all ${tones[tone] || tones.indigo}`;
+            box.textContent = text;
+        }
+
+        /* =====================================================================
+         * 答案驗證、高對比回顧彈窗與研究紀錄儲存
+         * ===================================================================== */
+        function handleVerify() {
+            const parsed = parseTypedDecimal(state.typedString);
+            if (!parsed || state.typedString.endsWith(".")) {
+                setFeedback("💡 請先用數字鍵盤把小數輸入完整（例如 0.04 或 0.24）再按檢查喔！", "amber");
+                return;
+            }
+
+            const verifyPerf = performance.now();
+            const isCorrect = parsed.totalHundredths === state.targetHundredths ? 1 : 0;
+
+            recordEvent(
+                "verify",
+                "verify_btn",
+                `typed=${state.typedString};target=${formatDecimal(state.targetHundredths)};correct=${isCorrect}`,
+                verifyPerf
+            );
+
+            // 正式模式下儲存該次驗證的認知負荷研究紀錄
+            finalizeAndSaveTrialRecord(isCorrect, verifyPerf);
+
+            if (isCorrect === 1) {
+                state.isSolved = true;
+                openSuccessModal();
+            } else {
+                // 針對常見位值迷思給予溫暖、具體的鷹架引導
+                const targetTenths = Math.floor(state.targetHundredths / 10);
+                const targetHundredths = state.targetHundredths % 10;
+
+                if (targetTenths === 0 && parsed.tenths === targetHundredths && parsed.hundredths === 0) {
+                    setFeedback(
+                        `💪 很接近囉！你輸入的 ${state.typedString} 是把 ${targetHundredths} 放在「十分位（紫色）」，但圖上是 ${targetHundredths} 小格「百分位（青綠色）」，中間要補一個 0 喔！`,
+                        "amber"
+                    );
+                } else {
+                    setFeedback(
+                        `💪 再數數看喔！先看有幾條紫色的 0.1（十分位），再看有幾格青綠色的 0.01（百分位），也可以按右上角「✨ 提示」！`,
+                        "amber"
+                    );
+                }
+            }
+        }
+
+        function openSuccessModal() {
+            const tenths = Math.floor(state.targetHundredths / 10);
+            const hundredths = state.targetHundredths % 10;
+
+            document.getElementById("sm-tenths-count").textContent = tenths;
+            document.getElementById("sm-hundredths-count").textContent = hundredths;
+            document.getElementById("sm-frac-num").textContent = state.targetHundredths;
+            document.getElementById("sm-decimal-colored").innerHTML =
+                `<span class="text-sky-700">0</span>.<span class="text-purple-700">${tenths}</span><span class="text-teal-700">${hundredths}</span>`;
+
+            document.getElementById("success-praise-text").textContent = tenths > 0
+                ? `你先數出 ${tenths} 條 0.1，再數出 ${hundredths} 格 0.01，準確讀出 ${formatDecimal(state.targetHundredths)}，非常有條理！`
+                : `你仔細看出這是 100 等分中的 ${hundredths} 份，準確寫出百分位的 ${formatDecimal(state.targetHundredths)}！`;
+
+            document.getElementById("success-modal").classList.remove("hidden");
+        }
+
+        function closeSuccessModalForDiscussion() {
+            document.getElementById("success-modal").classList.add("hidden");
+            setFeedback(`🌈 太棒了！這張圖就是 ${formatDecimal(state.targetHundredths)}，隨時可以按右上角「🎲 換一題」繼續練習！`, "emerald");
+        }
+
+        function nextTrialFromModal() {
+            document.getElementById("success-modal").classList.add("hidden");
+            generateNewTrial();
+        }
+
+        function finalizeAndSaveTrialRecord(isCorrect, verifyPerf) {
+            // 訪客模式：略過記錄與上傳，確保研究數據純淨
+            if (session.isGuest) return;
+
+            const totalRtMs = Math.max(0, Math.round(verifyPerf - telemetry.trialStartPerf));
+            const firstLatencyMs = telemetry.firstActionPerf !== null
+                ? Math.max(0, Math.round(telemetry.firstActionPerf - telemetry.trialStartPerf))
+                : totalRtMs;
+
+            if (telemetry.lastActionPerf !== null) {
+                const finalGap = Math.round(verifyPerf - telemetry.lastActionPerf);
+                if (finalGap > telemetry.maxPauseMs) {
+                    telemetry.maxPauseMs = finalGap;
+                }
+            }
+
+            const avgDragMs = telemetry.dragDurations.length > 0
+                ? Math.round(telemetry.dragDurations.reduce((a, b) => a + b, 0) / telemetry.dragDurations.length)
+                : 0;
+
+            const unitModeName = session.mode === "basic"
+                ? "二位小數讀數_基礎模式"
+                : "二位小數讀數_進階模式";
+
+            const record = {
+                timestamp: new Date().toISOString(),
+                student_id: session.studentId,
+                unit_mode: unitModeName,
+                trial_id: telemetry.trialId,
+                total_rt_ms: totalRtMs,
+                first_action_latency_ms: firstLatencyMs,
+                drag_count: telemetry.dragCount,
+                avg_drag_ms: avgDragMs,
+                max_pause_ms: telemetry.maxPauseMs,
+                undo_count: telemetry.undoCount,
+                reset_count: telemetry.resetCount,
+                prediction_choice: state.predictionChoice,
+                is_correct: isCorrect,
+                event_log_json: JSON.stringify(telemetry.events),
+                synced: false
+            };
+
+            const list = loadLocalRecords();
+            list.push(record);
+            saveLocalRecords(list);
+            syncPendingRecords(false);
+        }
+
+        /* =====================================================================
+         * 離線暫存、Google Apps Script 串接與教師端備援面板
+         * ===================================================================== */
+        function loadLocalRecords() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                return raw ? JSON.parse(raw) : [];
+            } catch (err) {
+                return [];
+            }
+        }
+
+        function saveLocalRecords(list) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+            } catch (err) {
+                // 忽略儲存空間配額例外
+            }
+        }
+
+        async function syncPendingRecords(isManual = false) {
+            const statusEl = document.getElementById("tm-status-msg");
+            if (!GAS_WEB_APP_URL) {
+                if (isManual && statusEl) {
+                    statusEl.textContent = "尚未設定 Google Apps Script 網址（GAS_WEB_APP_URL 為空），目前資料安全保存於本機。";
+                }
+                refreshTeacherModalStats();
+                return;
+            }
+
+            const list = loadLocalRecords();
+            const pendingIndices = [];
+            list.forEach((item, idx) => {
+                if (!item.synced) pendingIndices.push(idx);
+            });
+
+            if (pendingIndices.length === 0) {
+                if (isManual && statusEl) {
+                    statusEl.textContent = "✅ 所有本機紀錄皆已同步完成，無待傳資料。";
+                }
+                refreshTeacherModalStats();
+                return;
+            }
+
+            if (isManual && statusEl) {
+                statusEl.textContent = `⏳ 正在補傳 ${pendingIndices.length} 筆資料至 Google 試算表...`;
+            }
+
+            let successCount = 0;
+            for (const idx of pendingIndices) {
+                const { synced, ...payload } = list[idx];
+                try {
+                    await fetch(GAS_WEB_APP_URL, {
+                        method: "POST",
+                        mode: "no-cors",
+                        headers: {
+                            "Content-Type": "text/plain;charset=utf-8"
+                        },
+                        body: JSON.stringify(payload)
+                    });
+                    list[idx].synced = true;
+                    successCount += 1;
+                } catch (err) {
+                    break;
+                }
+            }
+
+            saveLocalRecords(list);
+            refreshTeacherModalStats();
+
+            if (isManual && statusEl) {
+                statusEl.textContent = successCount > 0
+                    ? `✅ 已成功送出 ${successCount} 筆紀錄至 Google 試算表！`
+                    : "⚠️ 目前網路連線異常，資料仍安全保留於本機，待網路恢復後將自動補傳。";
+            }
+        }
+
+        function setupTeacherTrigger() {
+            const trigger = document.getElementById("teacher-trigger");
+            trigger.addEventListener("click", () => {
+                teacherClickCount += 1;
+                clearTimeout(teacherClickTimer);
+                teacherClickTimer = setTimeout(() => {
+                    teacherClickCount = 0;
+                }, 1500);
+
+                if (teacherClickCount >= 5) {
+                    teacherClickCount = 0;
+                    openTeacherModal();
+                }
+            });
+        }
+
+        function openTeacherModal() {
+            refreshTeacherModalStats();
+            cancelClearLocalRecords();
+            document.getElementById("teacher-modal").classList.remove("hidden");
+        }
+
+        function closeTeacherModal() {
+            document.getElementById("teacher-modal").classList.add("hidden");
+        }
+
+        function refreshTeacherModalStats() {
+            const list = loadLocalRecords();
+            const unsynced = list.filter((r) => !r.synced).length;
+            document.getElementById("tm-student-id").textContent = session.isGuest
+                ? "訪客（不記錄）"
+                : (session.studentId || "--");
+            document.getElementById("tm-total-count").textContent = list.length;
+            document.getElementById("tm-unsynced-count").textContent = unsynced;
+        }
+
+        function switchStudentId() {
+            closeTeacherModal();
+            document.getElementById("student-id-input").value = "";
+            document.getElementById("login-overlay").classList.remove("hidden");
+        }
+
+        function requestClearLocalRecords() {
+            document.getElementById("tm-clear-btn").classList.add("hidden");
+            document.getElementById("tm-clear-confirm-box").classList.remove("hidden");
+        }
+
+        function cancelClearLocalRecords() {
+            document.getElementById("tm-clear-confirm-box").classList.add("hidden");
+            document.getElementById("tm-clear-btn").classList.remove("hidden");
+        }
+
+        function confirmClearLocalRecords() {
+            localStorage.removeItem(STORAGE_KEY);
+            cancelClearLocalRecords();
+            refreshTeacherModalStats();
+            document.getElementById("tm-status-msg").textContent = "🗑️ 已清除本機所有研究紀錄。";
+        }
+
+        function exportRecordsToCSV() {
+            const list = loadLocalRecords();
+            const statusEl = document.getElementById("tm-status-msg");
+            if (list.length === 0) {
+                statusEl.textContent = "目前本機尚無任何作答紀錄可匯出。";
+                return;
+            }
+
+            const headers = [
+                "timestamp",
+                "student_id",
+                "unit_mode",
+                "trial_id",
+                "total_rt_ms",
+                "first_action_latency_ms",
+                "drag_count",
+                "avg_drag_ms",
+                "max_pause_ms",
+                "undo_count",
+                "reset_count",
+                "prediction_choice",
+                "is_correct",
+                "event_log_json"
+            ];
+
+            const escapeCsvCell = (val) => {
+                const str = val === null || val === undefined ? "" : String(val);
+                return `"${str.replace(/"/g, '""')}"`;
+            };
+
+            const rows = [headers.join(",")];
+            list.forEach((rec) => {
+                const line = headers.map((key) => escapeCsvCell(rec[key])).join(",");
+                rows.push(line);
+            });
+
+            // 加上 UTF-8 BOM (\uFEFF) 確保 Excel 開啟中文不亂碼
+            const csvContent = "\uFEFF" + rows.join("\r\n");
+            const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            const dateTag = new Date().toISOString().slice(0, 10);
+            link.href = url;
+            link.download = `二位小數讀數認知負荷紀錄_${session.studentId || "ALL"}_${dateTag}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            statusEl.textContent = `📥 已成功匯出 ${list.length} 筆紀錄為 CSV 檔案！`;
+        }
+
+        window.onload = initApp;
+    </script>
+</body>
+</html>
